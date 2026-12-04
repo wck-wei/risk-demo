@@ -69,10 +69,11 @@
         "critical": true
       },
       "repay_capacity_score": {
-        "source": "customer",
+        "source": "repay_daily",
         "type": "number",
         "critical": false,
-        "default": 0.5
+        "default": 0.5,
+        "ttl": 129600
       },
       "available_credit": {
         "source": "customer",

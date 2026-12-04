@@ -8,7 +8,7 @@ CONFIG_DIR = Path(__file__).with_name("config")
 RULE_OPERATORS = {"gt", "ge", "outside"}
 CONTEXT_FIELDS = {"request_id", "product_code", "channel", "amount", "term_months",
                   "base_rate", "competitor_rate"}
-FEATURE_SOURCES = {"customer", "device", "merchant", "request", "order_events"}
+FEATURE_SOURCES = {"customer", "device", "merchant", "request", "order_events", "repay_daily"}
 RULE_STAGES = {"AML", "BUSINESS", "FRAUD"}
 NEXT_ACTION = {"PASS": "APPROVE_CREDIT", "ALLOW": "CONTINUE_ORDER", "PRICE_OK": "RETURN_PRICE",
                "REJECT": "STOP", "REVIEW": "MANUAL_REVIEW", "CHALLENGE": "VERIFY_ORDER"}
@@ -68,10 +68,12 @@ class Configuration:
             raise ValueError("元信息发布版本无效")
         for source in FEATURE_SOURCES:
             definition = self.metadata["sources"][source]
-            entity_key = None if source == "request" else ("customer_id" if source == "order_events" else f"{source}_id")
+            entity_key = None if source == "request" else ("customer_id" if source in {"order_events", "repay_daily"} else f"{source}_id")
             allowed_routes = {"OUTER_API"} if source == "order_events" else {"LOCAL", "TABLE"}
             if source == "request":
                 allowed_routes = {"LOCAL"}
+            if source == "repay_daily":
+                allowed_routes = {"TABLE"}
             if (definition["route"] not in allowed_routes or definition["entity_key"] != entity_key
                     or not all(isinstance(definition[field], str) and definition[field].strip()
                                for field in ("domain", "label"))):
@@ -79,10 +81,8 @@ class Configuration:
         for customer_id, records in self.fixtures["order_events"].items():
             if customer_id not in self.fixtures["customer"] or not isinstance(records, list):
                 raise ValueError("订单事件客户或事件列表无效")
-            for record in records:
-                if any(not matches_type(record[field], "number") or record[field] < 0
-                       for field in ("age_days", "amount")):
-                    raise ValueError("订单事件时间或金额无效")
+        if not isinstance(self.fixtures["warehouse_bills"], list):
+            raise ValueError("数仓账单必须为列表")
         for name, scene in self.scenes.items():
             feature_set = self.features[scene["feature_set_id"]]
             features = feature_set["features"]
@@ -133,6 +133,9 @@ class Configuration:
                     or not 1 <= spec["window_days"] <= 365
                 ):
                     raise ValueError(f"{name}: {field} 的计算窗口无效")
+                ttl = spec.get("ttl", feature_set["ttl"])
+                if type(ttl) is not int or not 1 <= ttl <= 365 * 86400:
+                    raise ValueError(f"{name}: {field} 的特征时效无效")
                 if type(spec["critical"]) is not bool:
                     raise ValueError(f"{name}: {field} 的关键标记无效")
                 if not spec["critical"] and not matches_type(spec.get("default"), spec["type"]):

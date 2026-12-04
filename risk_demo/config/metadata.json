@@ -1,5 +1,5 @@
 {
-  "release": "META_1.0",
+  "release": "META_1.1",
   "sources": {
     "customer": {
       "domain": "customer-risk",
@@ -30,6 +30,12 @@
       "entity_key": "customer_id",
       "route": "OUTER_API",
       "label": "订单事件计算服务"
+    },
+    "repay_daily": {
+      "domain": "repayment",
+      "entity_key": "customer_id",
+      "route": "TABLE",
+      "label": "数仓还款快照"
     }
   }
 }

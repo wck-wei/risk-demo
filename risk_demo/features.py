@@ -1,9 +1,8 @@
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-from threading import Lock
+from datetime import timedelta
 
 from .contracts import Fault, FeatureRequest, FeatureResult, matches_type
+from .feature_data import FeatureWarehouse, OrderEvents
 
 
 class FeatureService:
@@ -12,43 +11,27 @@ class FeatureService:
     def __init__(self, metadata, fixtures):
         self.metadata = metadata
         self.fixtures = fixtures
-        self._orders = {}
-        self._lock = Lock()
+        self.orders = OrderEvents(fixtures["customer"], fixtures["order_events"])
+        self.warehouse = FeatureWarehouse(fixtures["warehouse_bills"])
 
-    def report_order(self, customer_id, event_id, amount, occurred_at):
-        if (not isinstance(customer_id, str) or customer_id not in self.fixtures["customer"]
-                or not isinstance(event_id, str) or not event_id.strip()):
-            raise ValueError("订单上报需要已知客户和事件编号")
-        if not matches_type(amount, "number") or amount <= 0:
-            raise ValueError("订单上报金额必须为有限正数")
-        if not isinstance(occurred_at, datetime) or occurred_at.utcoffset() is None:
-            raise ValueError("订单上报时间需包含时区")
-        event = (amount, occurred_at.astimezone(timezone.utc))
-        with self._lock:
-            orders = self._orders.setdefault(customer_id, {})
-            old = orders.setdefault(event_id, event)
-            if old != event:
-                raise ValueError("订单事件已存在且内容不一致")
+    def report_order(self, customer_id, event_id, amount, occurred_at, available_at=None):
+        self.orders.report(customer_id, event_id, amount, occurred_at, available_at)
 
-    def _compute(self, request, spec, customer_id):
-        if customer_id not in self.fixtures["customer"]:
-            return None
-        window = spec["window_days"]
-        seeded = self.fixtures["order_events"].get(customer_id, [])
-        with self._lock:
-            reported = tuple(self._orders.get(customer_id, {}).values())
-        amounts = [event["amount"] for event in seeded if 0 < event["age_days"] <= window]
-        amounts.extend(amount for amount, occurred_at in reported
-                       if timedelta(0) < request.as_of - occurred_at <= timedelta(days=window))
-        return float(sum((Decimal(str(amount)) for amount in amounts), Decimal(0)))
-
-    def _read(self, request, name, spec, source, route):
+    def _read(self, request, name, spec, source, route, version, ttl):
         entity = request.entity_keys.get(source["entity_key"])
         if route == "OUTER_API":
-            return self._compute(request, spec, entity)
+            value, rows = self.orders.window(entity, request.as_of, spec["window_days"])
+            return value, request.as_of, {"included_events": sum(row["status"] == "INCLUDED" for row in rows)}
+        if spec["source"] == "repay_daily":
+            row, published = self.warehouse.read(entity, version, request.as_of)
+            if row is None:
+                return None, None, {}
+            return row.value, row.effective_at, {"batch": row.batch, "warehouse_available_at": row.available_at.isoformat(),
+                                                "published_at": published.isoformat(), "bill_count": row.bill_count}
         if spec["source"] == "request":
-            return request.request_features.get(name)
-        return self.fixtures[spec["source"]].get(entity, {}).get(name)
+            return request.request_features.get(name), request.as_of, {}
+        calculated = request.as_of - timedelta(seconds=min(60, ttl)) if route == "TABLE" else request.as_of
+        return self.fixtures[spec["source"]].get(entity, {}).get(name), calculated, {}
 
     def batch_get(self, request: FeatureRequest, fault: Fault, *, retry=False) -> FeatureResult:
         config = self.metadata.definitions(request.feature_set_id)
@@ -64,33 +47,34 @@ class FeatureService:
             groups[source["domain"], source["route"]].append((name, spec, source))
         for (domain, route), definitions in groups.items():
             for name, spec, source in definitions:
-                age = ttl + 1 if fault.kind == "stale" and fault.feature == name else (
-                    min(60, ttl) if route == "TABLE" else 0
-                )
+                field_ttl = spec.get("ttl", ttl)
                 forced_missing = fault.feature == name and (
                     fault.kind == "missing-always" or (fault.kind == "missing-once" and not retry)
                 )
+                calculated, lineage = None, {}
                 reason = None
                 if timed_out:
                     reason = "TIMEOUT"
                 elif forced_missing:
                     reason = "NOT_FOUND"
-                elif age > ttl:
+                elif fault.kind == "stale" and fault.feature == name:
                     reason = "STALE"
+                    calculated = request.as_of - timedelta(seconds=field_ttl + 1)
                 else:
-                    value = self._read(request, name, spec, source, route)
+                    value, calculated, lineage = self._read(request, name, spec, source, route, config["version"], field_ttl)
                     if value is None:
                         reason = "NOT_FOUND"
                     elif not matches_type(value, spec["type"]):
                         reason = "INVALID_TYPE"
+                    elif request.as_of - calculated > timedelta(seconds=field_ttl):
+                        reason = "STALE"
                     else:
                         values[name] = value
-                timestamp = None if timed_out else (request.as_of - timedelta(seconds=age)).isoformat()
-                meta[name] = dict(source=spec["source"], calculated_at=timestamp, version=version,
-                                  missing=reason is not None, missing_reason=reason,
+                meta[name] = dict(source=spec["source"], calculated_at=calculated.isoformat() if calculated else None,
+                                  version=version, missing=reason is not None, missing_reason=reason,
                                   required=request.required_flags[name], defaulted=False,
                                   domain=domain, route=route, source_label=source["label"],
-                                  metadata_release=self.metadata.release)
+                                  metadata_release=self.metadata.release, ttl=field_ttl, **lineage)
                 if "window_days" in spec:
                     meta[name]["window_days"] = spec["window_days"]
         return FeatureResult(values, meta, [name for name in request.feature_names if name not in values],

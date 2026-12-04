@@ -60,7 +60,7 @@ class PlatformTests(TestCase):
         features = components(result)["features"]
         self.assertEqual(features["feature_values"]["order_amt_7d"], 15200)
         self.assertEqual(features["feature_meta"]["order_amt_7d"]["window_days"], 7)
-        self.assertEqual(features["feature_meta"]["order_amt_7d"]["metadata_release"], "META_1.0")
+        self.assertEqual(features["feature_meta"]["order_amt_7d"]["metadata_release"], "META_1.1")
         self.assertEqual(set(events(result, "feature.batch_get")[0]["routes"].values()),
                          {"LOCAL", "TABLE", "OUTER_API"})
         self.assertEqual((result["decision"], result["reason_codes"]), ("CHALLENGE", ["ORDER_SEVEN_DAY_LIMIT"]))

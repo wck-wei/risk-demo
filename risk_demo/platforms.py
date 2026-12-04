@@ -138,7 +138,7 @@ class MagicCube:
                     trace.remaining,
                 )
                 result = self._predictor.predict(inference, fault, model_config=definition)
-            return self._record_prediction(trace, result)
+            return self._record_prediction(trace, result, batch.feature_values)
 
         batch = features.fetch(tuple(definition["weights"]), consumer="magic_cube")
         result = infer(batch)
@@ -155,8 +155,8 @@ class MagicCube:
         return result
 
     @staticmethod
-    def _record_prediction(trace, result):
+    def _record_prediction(trace, result, inputs=None):
         trace.add("model.predict", result.latency_ms, status=result.status, model_version=result.model_version,
                   feature_version_used=result.feature_version_used, missing_features=result.missing_features,
-                  decision_hint=result.decision_hint, score=result.score)
+                  decision_hint=result.decision_hint, score=result.score, inputs=dict(inputs or {}))
         return result

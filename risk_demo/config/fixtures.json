@@ -6,7 +6,6 @@
       "multi_loan_cnt": 2,
       "income_level": 4,
       "age": 32,
-      "repay_capacity_score": 0.85,
       "available_credit": 30000,
       "utilization_rate": 0.35,
       "ltv_score": 0.8,
@@ -18,7 +17,6 @@
       "multi_loan_cnt": 6,
       "income_level": 1,
       "age": 40,
-      "repay_capacity_score": 0.25,
       "available_credit": 2500,
       "utilization_rate": 0.9,
       "ltv_score": 0.3,
@@ -30,7 +28,6 @@
       "multi_loan_cnt": 2,
       "income_level": 4,
       "age": 32,
-      "repay_capacity_score": 0.85,
       "available_credit": 30000,
       "utilization_rate": 0.35,
       "ltv_score": 0.8,
@@ -58,24 +55,202 @@
   "order_events": {
     "CUST1001": [
       {
-        "age_days": 2,
-        "amount": 2500
+        "amount": 2500,
+        "event_id": "CUST1001-ORDER-1",
+        "occurred_at": "2026-05-30T10:00:00+00:00",
+        "available_at": "2026-05-30T10:02:00+00:00"
       },
       {
-        "age_days": 5,
-        "amount": 3700
+        "amount": 3700,
+        "event_id": "CUST1001-ORDER-2",
+        "occurred_at": "2026-05-27T10:00:00+00:00",
+        "available_at": "2026-05-27T10:02:00+00:00"
       },
       {
-        "age_days": 9,
-        "amount": 1000
+        "amount": 1000,
+        "event_id": "CUST1001-ORDER-3",
+        "occurred_at": "2026-05-23T10:00:00+00:00",
+        "available_at": "2026-05-23T10:02:00+00:00"
       }
     ],
     "CUST2002": [
       {
-        "age_days": 1,
-        "amount": 19000
+        "amount": 19000,
+        "event_id": "CUST2002-ORDER-1",
+        "occurred_at": "2026-05-31T10:00:00+00:00",
+        "available_at": "2026-05-31T10:02:00+00:00"
       }
     ],
     "CUST3003": []
-  }
+  },
+  "warehouse_bills": [
+    {
+      "batch": "B0531",
+      "customer_id": "CUST1001",
+      "feature_version": "FS_V1.0",
+      "effective_at": "2026-05-31T00:00:00Z",
+      "available_at": "2026-05-31T02:00:00Z",
+      "published_at": "2026-05-31T03:00:00Z",
+      "bills": [
+        {
+          "bill_id": "B0531-A",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 425,
+          "due_at": "2026-05-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-B",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 425,
+          "due_at": "2026-05-18T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-VOID",
+          "status": "VOID",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-05-28T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-AGED",
+          "status": "POSTED",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-04-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "batch": "B0531",
+      "customer_id": "CUST2002",
+      "feature_version": "FS_V1.0",
+      "effective_at": "2026-05-31T00:00:00Z",
+      "available_at": "2026-05-31T02:00:00Z",
+      "published_at": "2026-05-31T03:00:00Z",
+      "bills": [
+        {
+          "bill_id": "B0531-A",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 125,
+          "due_at": "2026-05-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-B",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 125,
+          "due_at": "2026-05-18T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-VOID",
+          "status": "VOID",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-05-28T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-AGED",
+          "status": "POSTED",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-04-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "batch": "B0531",
+      "customer_id": "CUST3003",
+      "feature_version": "FS_V1.0",
+      "effective_at": "2026-05-31T00:00:00Z",
+      "available_at": "2026-05-31T02:00:00Z",
+      "published_at": "2026-05-31T03:00:00Z",
+      "bills": [
+        {
+          "bill_id": "B0531-A",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 425,
+          "due_at": "2026-05-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-B",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 425,
+          "due_at": "2026-05-18T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-VOID",
+          "status": "VOID",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-05-28T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0531-AGED",
+          "status": "POSTED",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-04-29T00:00:00+00:00",
+          "recorded_at": "2026-05-30T23:00:00+00:00"
+        }
+      ]
+    },
+    {
+      "batch": "B0601",
+      "customer_id": "CUST1001",
+      "feature_version": "FS_V1.0",
+      "effective_at": "2026-06-01T00:00:00Z",
+      "available_at": "2026-06-01T09:50:00Z",
+      "published_at": "2026-06-01T10:20:00Z",
+      "bills": [
+        {
+          "bill_id": "B0601-A",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 300,
+          "due_at": "2026-05-30T00:00:00+00:00",
+          "recorded_at": "2026-05-31T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0601-B",
+          "status": "POSTED",
+          "due": 500,
+          "paid": 300,
+          "due_at": "2026-05-19T00:00:00+00:00",
+          "recorded_at": "2026-05-31T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0601-VOID",
+          "status": "VOID",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-05-29T00:00:00+00:00",
+          "recorded_at": "2026-05-31T23:00:00+00:00"
+        },
+        {
+          "bill_id": "B0601-AGED",
+          "status": "POSTED",
+          "due": 100,
+          "paid": 0,
+          "due_at": "2026-04-30T00:00:00+00:00",
+          "recorded_at": "2026-05-31T23:00:00+00:00"
+        }
+      ]
+    }
+  ]
 }

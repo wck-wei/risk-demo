@@ -65,7 +65,9 @@ def normalize(request, config, trace_id):
         else:
             timestamp = datetime.now(timezone.utc)
         # Validate that mock snapshot timestamps can be represented for this feature set.
-        timestamp - timedelta(seconds=config.features[scene["feature_set_id"]]["ttl"] + 1)
+        feature_set = config.features[scene["feature_set_id"]]
+        max_ttl = max(spec.get("ttl", feature_set["ttl"]) for spec in feature_set["features"].values())
+        timestamp - timedelta(seconds=max_ttl + 1)
     except (TypeError, ValueError, OverflowError) as exc:
         raise InvalidRequest("request_time 必须为有效的 ISO 8601 时间") from exc
     context = {key: request[key] for key in sorted(CONTEXT_FIELDS) if key in request}

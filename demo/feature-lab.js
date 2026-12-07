@@ -12,12 +12,15 @@ const nameFor = {
   cust_risk_prob: "客户风险指标", device_risk_score: "设备风险指标", term_months: "申请期限",
 };
 const routes = { LOCAL: "本地取值", TABLE: "读快照", OUTER_API: "请求计算服务" };
-const eventStatus = {
-  INCLUDED: "计入", OUTSIDE_WINDOW: "早于窗口", NOT_YET_AVAILABLE: "尚未可见", AT_OR_AFTER_CUTOFF: "到达或晚于观察时点",
-};
+const calendar = new Intl.DateTimeFormat("zh-CN", { timeZone: "UTC", month: "long", day: "numeric" });
+const hours = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const date = (value) => calendar.format(new Date(value));
+const at = (value) => hours.format(new Date(value));
+const dated = (value) => `${date(value)} ${at(value)}`;
 const decisionName = { ALLOW: "放行", CHALLENGE: "二次验证", REVIEW: "人工复核" };
 const inputTable = (prediction) => Object.entries(prediction.inputs).map(([key, value]) => [nameFor[key] || key, num.format(value)]);
-const featureTable = (sample) => Object.entries(sample.features).map(([key, value]) => [nameFor[key], num.format(value)]);
 
 function trace(response, event) {
   return response.component_results.component_trace.filter((row) => row.event === event);
@@ -25,23 +28,148 @@ function trace(response, event) {
 function data(caption, columns, rows) {
   return { caption, columns, rows };
 }
-function step(actor, title, text, table = null) {
-  return { actor, title, text, table };
+function step(actor, title, text, table = null, teaching = null) {
+  return { actor, title, text, table, teaching };
+}
+
+function card(title, value, note, tone = "") {
+  return { title, value, note, tone };
+}
+
+function orderWindow(window, lateId) {
+  const reasons = {
+    INCLUDED: ["算进去", "发生在过去 7 天内，查询时平台已经收到。", "in"],
+    OUTSIDE_WINDOW: ["已超过 7 天", "记录在平台里，但这次统计只看过去 7 天。"],
+    NOT_YET_AVAILABLE: ["平台还没收到", "订单已经发生，查询时这条记录还在上报途中。", "wait"],
+    AT_OR_AFTER_CUTOFF: ["不计入历史", "订单发生在查询时刻或之后。"],
+  };
+  const added = window.rows.filter((row) => row.status === "INCLUDED").map((row) => num.format(row.amount));
+  return {
+    cards: window.rows.map((row) => {
+      const [status, reason, tone] = reasons[row.status];
+      const title = row.event_id === lateId ? "迟到的订单" : `${date(row.occurred_at)}的订单`;
+      return card(title, `${num.format(row.amount)} · ${status}`,
+        `${dated(row.occurred_at)} 发生，${dated(row.available_at)} 收到。${reason}`, tone);
+    }),
+    summary: `${at(window.as_of)} 查到的近 7 天订单金额 · ${added.length ? added.join(" + ") : "0"} = ${num.format(window.amount)}`,
+    records: window.rows.map((row) => `${row.event_id} · ${num.format(row.amount)} · ${reasons[row.status][0]}`),
+  };
+}
+
+function eventLesson([early, later]) {
+  const delayed = early.rows.find((row) => row.status === "NOT_YET_AVAILABLE");
+  const earlyView = orderWindow(early, delayed.event_id);
+  const laterView = orderWindow(later, delayed.event_id);
+  return {
+    title: "事件与实时计算",
+    description: "同一个客户，间隔半小时查了两次。为什么「近 7 天订单金额」变了？",
+    takeaway: "特征值带着查询时间。排查两次查询结果不一致时，先核对它们是否用了同一个查询时点。",
+    intervalMs: 11000,
+    steps: [
+      step("订单系统 → 特征平台", "一笔订单，两种时间", "客户买东西时，订单系统留下一条记录。订单系统把记录传到特征平台，这一步叫上报。两边记下的时间可能不同。", null, {
+        heading: `跟踪金额为 ${num.format(delayed.amount)} 的那笔订单`,
+        cards: [
+          card("客户完成下单", dated(delayed.occurred_at), "订单系统记录了这笔交易。"),
+          card("特征平台收到记录", dated(delayed.available_at), "平台从此刻开始可以把这条记录用于计算。", "in"),
+        ],
+        summary: "同一个订单编号重复上报时，相同内容只用于统计一次。",
+      }),
+      step("特征平台 → 风控规则", "选时间，算一次", "页面列出事后能核对的订单。切换查询时间，看看当时哪些能用。平台只累加过去 7 天内发生且当时已经收到的订单。", null, {
+        heading: "切换查询时间，观察同一笔订单",
+        views: [
+          { label: `${at(early.as_of)} 第一次查`, ...earlyView },
+          { label: `${at(later.as_of)} 半小时后再查`, ...laterView },
+        ],
+      }),
+      step("运维排查", "看到金额变化，查哪里？",
+        `两次计算的差额是 ${num.format(later.amount - early.amount)}，正好对应那条晚到的记录。`, null, {
+          heading: "排查顺序",
+          cards: [
+            card("先查请求记录", "客户编号、查询时间", "按同一个客户重放原查询时间，再和之后的结果比较。"),
+            card("再查上报记录", "订单编号、发生时间、收到时间", "用订单编号串起订单系统和特征平台，确认何时收到，有没有重复。"),
+          ],
+          summary: "已知客户的窗口里没有可计入的记录，合计为 0。查不到客户或取数失败应按缺失处理。",
+        }),
+      step("自测", "替同事解释这笔差额",
+        `两次查询之间，为什么合计增加了 ${num.format(delayed.amount)}？`, null, {
+          choices: [
+            ["客户刚下了一笔新单", `看订单发生时间，这笔单在 ${date(delayed.occurred_at)}就发生了。再看平台收到时间。`],
+            ["平台刚收到一笔早就发生的订单", `对。平台在 ${dated(delayed.available_at)} 才收到它，所以第一次查不到，第二次才能算进去。`],
+          ],
+        }),
+    ],
+  };
+}
+
+function trainingLesson([pending, ready], laterWindow, newerSnapshot, customer) {
+  const values = ready.features;
+  const repayment = ready.feature_meta.repay_capacity_score;
+  const fixedInputs = (sample) => [
+    card("下单时的近 7 天订单金额", num.format(sample.features.order_amt_7d), "保持原查询时点。"),
+    card("下单时的还款能力指标", num.format(sample.features.repay_capacity_score), `当时已发布的 ${sample.feature_meta.repay_capacity_score.batch} 批次显示，统计期内实还占应还的 ${pct.format(sample.features.repay_capacity_score)}。`),
+  ];
+  const exportView = (sample) => ({
+    label: `${date(sample.dataset_cutoff)}导出`,
+    cards: [
+      ...fixedInputs(sample),
+      sample.label === null
+        ? card("后来有没有逾期？", "结果还没出来", "这行先等贷后结果。", "wait")
+        : card("后来有没有逾期？", `${sample.label === 1 ? "后来出现逾期" : "后来未出现逾期"} · 标签 ${sample.label}`, "贷后结果已经确认，可以用于训练。", "in"),
+    ],
+    summary: sample.label === null ? "本次导出 · 等待结果，暂不加入训练数据" : "本次导出 · 原来的题目 + 后来确认的结果，组成一条训练样本",
+  });
+
+  return {
+    title: "训练样本回放",
+    description: "以预测逾期为例，把一笔历史分期整理成一道有答案的练习题。",
+    takeaway: "取特征时看原来下单的时间，取结果时看这次导出的时间。两次导出来的结果状态可以不同，原来那一刻的特征值应一致。",
+    intervalMs: 11000,
+    steps: [
+      step("一笔历史分期", "先分清题目和答案",
+        `用客户 ${customer} 在 ${dated(ready.observed_at)} 的下单记录举例。客户之后有没有逾期，要等还款一段时间才知道。`, null, {
+          heading: "一条训练样本需要两部分",
+          cards: [
+            card("题目 · 当时知道什么", "特征", "下单时能查到的订单累计、历史还款指标等。"),
+            card("答案 · 后来实际怎样", "标签", "贷后确认有没有逾期。1 表示出现逾期，0 表示未出现逾期。结果尚未确认时留空。"),
+          ],
+        }),
+      step("特征平台", "把时间拨回下单那一刻",
+        `今天来做训练，也要查回 ${dated(ready.observed_at)} 当时平台能给出的值。这个过程就叫回放。`, null, {
+          heading: "找回原来那一刻能查到的两个指标",
+          cards: fixedInputs(ready),
+          summary: `晚到订单让之后的累计变成 ${num.format(laterWindow.amount)}，新批次也后来才给出 ${num.format(newerSnapshot.value)}。这些值在原下单时尚不可用。`,
+          records: [
+            `原下单时间 · ${dated(ready.observed_at)}`,
+            `实际使用批次 · ${repayment.batch}（${dated(repayment.published_at)} 发布）`,
+            `后来发布批次 · ${newerSnapshot.batch}（${dated(newerSnapshot.published_at)} 发布）`,
+            `特征版本 · ${ready.feature_version}`,
+          ],
+        }),
+      step("贷后结果 → 训练数据", "换一天导出，看看答案",
+        `这里的贷后结果到 ${dated(ready.label_available_at)} 才能取得。点击不同导出日期，比较题目和答案分别有没有变。`, null, {
+          heading: "比较两次导出",
+          views: [exportView(pending), exportView(ready)],
+        }),
+      step("运维排查与自测", "核对原下单时间，再查结果",
+        "训练数据对不上时，先用原订单号查下单时间与当时上线的特征批次，再查贷后结果是否已经产出。", null, {
+          heading: `${date(ready.dataset_cutoff)}导出时，应该给这笔历史订单填哪个累计值？`,
+          choices: [
+            [num.format(laterWindow.amount), "这是稍后重查时的值，包含原下单时尚未收到的订单。"],
+            [num.format(values.order_amt_7d), "对。下单当时只看到了这些订单。后来的导出可以补上逾期结果，题目仍用当时看到的值。"],
+          ],
+        }),
+    ],
+  };
 }
 
 function chapters(lab) {
-  const [early, late] = lab.windows;
   const { offline_before: offline, online_before: old, online_after: active } = lab.warehouse;
   const [before, after] = lab.models;
   const [prediction] = trace(before, "model.predict");
   const [nextPrediction] = trace(after, "model.predict");
-  const [pending, ready] = lab.training;
   const { stale, blocked } = lab.quality;
   const staleMeta = stale.component_results.features.feature_meta.repay_capacity_score;
   const [stalePrediction] = trace(stale, "model.predict");
-  const events = (window) => data("合成订单事件 · UTC", ["事件", "金额", "发生", "可见", "取舍"],
-    window.rows.map((row) => [row.event_id, num.format(row.amount), time(row.occurred_at),
-      time(row.available_at), eventStatus[row.status]]));
   const batches = data("批次链路 · UTC", ["批次", "指标截至", "数仓可用", "线上发布", "指标值"],
     [old, offline].map((row) => [row.batch, time(row.effective_at), time(row.available_at),
       time(row.published_at), num.format(row.value)]));
@@ -70,21 +198,7 @@ function chapters(lab) {
           ])),
       ],
     },
-    {
-      title: "事件与实时计算",
-      description: "一笔订单已经发生，但上报晚到。对比两个决策时点的看见范围。",
-      takeaway: "已知客户的空窗口得到 0。未知客户或数据源取不到时属于缺项，二者在风控中含义不同。",
-      steps: [
-        step("业务系统 → 特征网关", "事件上报和去重", "业务系统重复送来同一个事件编号时，相同内容只记一次。同一编号对应不同内容时，入口会报冲突。", events(early)),
-        step("特征计算", "还原 10:00 可见事件",
-          `窗口从观察时点向前看 7 天。迟到事件当时尚未可见，累计为 ${num.format(early.amount)}，本次订单${decisionName[early.decision]}。`, events(early)),
-        step("特征计算", "重查 10:30 窗口",
-          `迟到订单此时已经可见，累计变为 ${num.format(late.amount)}。加上本单后，规则要求${decisionName[late.decision]}。`, events(late)),
-        step("审计回溯", "保留两次决策依据", "回放 10:00 的决策时仍按 10:00 的可见数据计算。后续补到的数据影响之后的查询。",
-          data("同一客户两次查询 · UTC", ["决策时点", "历史窗口金额", "订单处理"],
-            lab.windows.map((window) => [time(window.as_of), num.format(window.amount), decisionName[window.decision]]))),
-      ],
-    },
+    eventLesson(lab.windows),
     {
       title: "数仓加工与发布",
       description: "查看账单汇总怎样变成按客户、时间和版本可查的线上特征。",
@@ -122,23 +236,7 @@ function chapters(lab) {
               [time(lab.after), num.format(nextPrediction.inputs.repay_capacity_score), pct.format(nextPrediction.score), decisionName[after.decision]]])),
       ],
     },
-    {
-      title: "训练样本回放",
-      description: "沿着历史决策时点拼特征，并在表现期结束后拼表现标签。",
-      takeaway: "样本观察时点控制特征可见性，样本集截止时间控制标签能否使用。把两者分开可以避免穿越。",
-      steps: [
-        step("样本表", "确定观察时点",
-          `演示样本为 ${lab.customer} 在 ${time(ready.observed_at)}（UTC）的订单。训练回放从历史事件和上线快照中重建该时点能读到的值。`),
-        step("历史特征", "重建当时的输入",
-          "稍后到达的订单和后来上线的批次仍然排除。保留特征版本，以便和原决策记录对照。",
-          data(`样本特征 · ${ready.feature_version}`, ["历史指标", "值"], featureTable(ready))),
-        step("贷后表现", "等待标签成熟",
-          "本案例将表现期后的模拟逾期结果作为标签。样本截止时间早于标签可用时间时，该样本还不进入可训练集合。",
-          data("标签成熟检查 · UTC", ["样本集截止", "标签可用", "标签", "样本状态"],
-            [[time(pending.dataset_cutoff), time(pending.label_available_at), "待观察", "等待标签"],
-              [time(ready.dataset_cutoff), time(ready.label_available_at), String(ready.label), "样本就绪"]])),
-      ],
-    },
+    trainingLesson(lab.training, lab.windows[1], active, lab.customer),
     {
       title: "时效与降级",
       description: "对比弱依赖过期和规则强依赖取不到时的处理。",
@@ -167,6 +265,78 @@ function element(tag, text) {
   return node;
 }
 
+function showCards(target, { cards, summary, records }) {
+  const list = document.createElement("dl");
+  list.className = "teach-cards";
+  list.append(...cards.map(({ title, value, note, tone }) => {
+    const item = document.createElement("div");
+    item.className = "teach-card";
+    item.dataset.tone = tone;
+    item.append(element("dt", title), element("dd", value), element("dd", note));
+    return item;
+  }));
+  target.replaceChildren();
+  if (summary) {
+    const result = element("p", summary);
+    result.className = "teach-summary";
+    target.append(result);
+  }
+  target.append(list);
+  if (records) {
+    const details = document.createElement("details");
+    details.className = "teach-records";
+    details.append(element("summary", "查看排查字段"), ...records.map((row) => element("p", row)));
+    target.append(details);
+  }
+}
+
+function teach(activity, pause) {
+  const panel = $("#teaching");
+  panel.hidden = !activity;
+  panel.replaceChildren();
+  if (!activity) return;
+  if (activity.heading) panel.append(element("h4", activity.heading));
+
+  if (activity.cards) {
+    const board = document.createElement("div");
+    showCards(board, activity);
+    panel.append(board);
+    return;
+  }
+
+  const options = document.createElement("div");
+  options.className = "teach-options";
+  options.setAttribute("role", "group");
+  options.setAttribute("aria-label", activity.heading || "选择答案");
+  const output = document.createElement("div");
+  output.setAttribute("aria-live", "polite");
+  panel.append(options, output);
+
+  const labels = activity.views ? activity.views.map((view) => view.label) : activity.choices.map(([label]) => label);
+  const buttons = labels.map((label, index) => {
+    const button = element("button", label);
+    button.type = "button";
+    button.onclick = () => {
+      pause();
+      show(index);
+    };
+    return button;
+  });
+  function show(index) {
+    buttons.forEach((button, offset) => button.setAttribute("aria-pressed", String(offset === index)));
+    if (activity.views) {
+      showCards(output, activity.views[index]);
+    } else {
+      const feedback = element("p", activity.choices[index][1]);
+      feedback.className = "teach-feedback";
+      output.replaceChildren(feedback);
+    }
+  }
+  options.append(...buttons);
+  if (activity.views) show(0);
+  else buttons.forEach((button) => button.setAttribute("aria-pressed", "false"));
+}
+
 function start(lessons) {
   let chapter = 0;
   let index = 0;
@@ -182,6 +352,12 @@ function start(lessons) {
     timer = null;
   };
 
+  function renderControls() {
+    previous.disabled = index === 0;
+    next.disabled = index + 1 === lessons[chapter].steps.length;
+    play.textContent = timer !== null ? "暂停" : next.disabled ? "重播" : "播放流程";
+  }
+
   function render() {
     const lesson = lessons[chapter];
     const item = lesson.steps[index];
@@ -192,6 +368,10 @@ function start(lessons) {
     stepButtons.forEach((button, position) => {
       if (position === index) button.setAttribute("aria-current", "step");
       else button.removeAttribute("aria-current");
+    });
+    teach(item.teaching, () => {
+      stop();
+      renderControls();
     });
     $("#evidence").hidden = !item.table;
     if (item.table) {
@@ -210,9 +390,7 @@ function start(lessons) {
         return row;
       }));
     }
-    previous.disabled = index === 0;
-    next.disabled = index + 1 === lesson.steps.length;
-    play.textContent = timer !== null ? "暂停" : next.disabled ? "重播" : "播放流程";
+    renderControls();
   }
 
   function select(position) {
@@ -253,14 +431,17 @@ function start(lessons) {
     if (timer !== null) {
       stop();
     } else {
-      if (next.disabled) index = 0;
+      const restarting = next.disabled;
+      if (restarting) index = 0;
+      const lesson = lessons[chapter];
       timer = window.setInterval(() => {
         index += 1;
-        if (index + 1 === lessons[chapter].steps.length) stop();
+        if (index + 1 === lesson.steps.length) stop();
         render();
-      }, 2500);
+      }, lesson.intervalMs || 2500);
+      if (restarting) render();
     }
-    render();
+    renderControls();
   };
   select(0);
 }
